@@ -1,0 +1,304 @@
+// PebbleKit JS fuer Moving Map.
+//
+// Ablauf: Uhr fragt im eingestellten Takt an (REQUEST) -> Standort holen ->
+// Track fortschreiben -> Ausschnitt bestimmen -> fehlende Vektorkacheln von
+// OpenFreeMap laden (Cache im Speicher) -> zuschneiden, vereinfachen ->
+// Binaerpuffer in Stuecken an die Uhr.
+
+var Clay = require('@rebble/clay');
+var clayConfig = require('./config');
+var mvt = require('./mvt');
+var map = require('./map');
+
+var clay = new Clay(clayConfig);
+
+// ---- Konstanten ------------------------------------------------------------
+var TILEJSON_URL = 'https://tiles.openfreemap.org/planet';
+var TILEJSON_MAX_AGE_MS = 24 * 3600 * 1000;   // Kachel-URL enthaelt eine Versionsnummer
+var TILE_TIMEOUT_MS = 20000;
+var TILE_CACHE_MAX = 12;
+var CHUNK_BYTES = 4000;                       // Uhr-Inbox ist 4200
+var SEND_DELAY_MS = 1500;                     // nach Clay, damit sich nichts ueberholt
+var TRACK_KEY = 'mm_track';
+var TRACK_MIN_STEP_M = 15;                    // kleinere Bewegungen sind GPS-Rauschen
+var TRACK_MAX_ACC_M = 100;                    // ungenauere Fixe nicht in den Track
+var TRACK_MAX_POINTS = 1500;
+var HEADING_MAX_AGE_MS = 20 * 60 * 1000;      // Richtung nur aus frischer Bewegung
+var GEO_OPTIONS = { enableHighAccuracy: true, maximumAge: 30000, timeout: 30000 };
+
+var SCREEN = { emery: [200, 228], gabbro: [260, 260], chalk: [180, 180] };
+var DEFAULT_SCREEN = [144, 168];
+
+// Nur im Emulator: Scheitert die Ortung dort (ohne `pebble emu-set-location`
+// raet er ueber die IP-Adresse), eine feste Demo-Position im Hamburger
+// Stadtpark samt kurzem Track nehmen, damit Tests und Store-Screenshots eine
+// sinnvolle Karte zeigen. Auf einem echten Telefon greift das nie.
+var DEMO_POS = { lat: 53.5948, lon: 10.0210, acc: 8 };
+var DEMO_TRACK = [
+    [53.5935, 10.0080], [53.5945, 10.0115], [53.5955, 10.0150], [53.5962, 10.0190],
+    [53.5965, 10.0230], [53.5972, 10.0262], [53.5975, 10.0290], [53.5968, 10.0315],
+    [53.5960, 10.0330], [53.5950, 10.0305], [53.5945, 10.0280], [53.5946, 10.0245],
+    [53.5948, 10.0210]
+];
+
+// ---- Zustand ---------------------------------------------------------------
+var screenW = null, screenH = null;
+var tileUrl = null;
+var tileCache = {};      // "z/x/y" -> decodierte Kachel
+var tileOrder = [];      // fuer das Verdraengen der aeltesten
+var busy = false, pending = false, busySince = 0;
+var BUSY_TIMEOUT_MS = 90000;
+
+// ---- Einstellungen ---------------------------------------------------------
+function settings() {
+    var s = {};
+    try { s = JSON.parse(localStorage.getItem('clay-settings')) || {}; } catch (e) { s = {}; }
+    var scale = parseInt(s.MAP_SCALE, 10);
+    return {
+        scaleM: scale > 0 ? scale : 1000,
+        showTrack: s.SHOW_TRACK === true || s.SHOW_TRACK === 1 || s.SHOW_TRACK === 'true'
+    };
+}
+
+function screenSize() {
+    if (screenW && screenH) return [screenW, screenH];
+    try {
+        var info = Pebble.getActiveWatchInfo();
+        if (info && SCREEN[info.platform]) return SCREEN[info.platform];
+    } catch (e) { /* aeltere App ohne getActiveWatchInfo */ }
+    return DEFAULT_SCREEN;
+}
+
+// ---- Track seit Mitternacht ------------------------------------------------
+function today() {
+    var d = new Date();
+    return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+}
+
+function distM(a, b) {
+    var R = 6371000, toR = Math.PI / 180;
+    var dLat = (b[0] - a[0]) * toR, dLon = (b[1] - a[1]) * toR;
+    var h = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(a[0] * toR) * Math.cos(b[0] * toR) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+function bearing(a, b) {
+    var toR = Math.PI / 180;
+    var y = Math.sin((b[1] - a[1]) * toR) * Math.cos(b[0] * toR);
+    var x = Math.cos(a[0] * toR) * Math.sin(b[0] * toR) -
+            Math.sin(a[0] * toR) * Math.cos(b[0] * toR) * Math.cos((b[1] - a[1]) * toR);
+    return (Math.round(Math.atan2(y, x) / toR) + 360) % 360;
+}
+
+function loadTrack() {
+    var t = null;
+    try { t = JSON.parse(localStorage.getItem(TRACK_KEY)); } catch (e) { t = null; }
+    if (!t || t.day !== today() || !t.pts) t = { day: today(), pts: [] };
+    return t;
+}
+
+// Fix in den Track; liefert die Bewegungsrichtung oder null
+function recordFix(pos) {
+    var t = loadTrack(), now = Date.now(), cur = [pos.lat, pos.lon, now];
+    var last = t.pts.length ? t.pts[t.pts.length - 1] : null;
+    var heading = null;
+    if (pos.acc <= TRACK_MAX_ACC_M && (!last || distM(last, cur) >= Math.max(TRACK_MIN_STEP_M, pos.acc))) {
+        if (last && now - last[2] <= HEADING_MAX_AGE_MS) heading = bearing(last, cur);
+        t.pts.push(cur);
+        if (t.pts.length > TRACK_MAX_POINTS) {
+            t.pts = t.pts.filter(function(p, i) { return i % 2 === 0 || i === t.pts.length - 1; });
+        }
+        localStorage.setItem(TRACK_KEY, JSON.stringify(t));
+    } else if (last && t.pts.length >= 2) {
+        // Stillstand: letzte bekannte Richtung behalten, solange sie frisch ist
+        var prev = t.pts[t.pts.length - 2];
+        if (now - last[2] <= HEADING_MAX_AGE_MS) heading = bearing(prev, last);
+    }
+    return { heading: heading, pts: t.pts };
+}
+
+// ---- Kacheln ---------------------------------------------------------------
+function xhr(url, type, cb) {
+    var req = new XMLHttpRequest();
+    req.open('GET', url, true);
+    req.responseType = type;
+    req.timeout = TILE_TIMEOUT_MS;
+    req.onload = function() {
+        if (req.status === 200) cb(null, req.response);
+        else cb(new Error('HTTP ' + req.status));
+    };
+    req.onerror = function() { cb(new Error('network')); };
+    req.ontimeout = function() { cb(new Error('timeout')); };
+    req.send();
+}
+
+function withTileUrl(cb) {
+    if (tileUrl) return cb(null, tileUrl);
+    try {
+        var c = JSON.parse(localStorage.getItem('mm_tilejson'));
+        if (c && c.url && Date.now() - c.t < TILEJSON_MAX_AGE_MS) { tileUrl = c.url; return cb(null, tileUrl); }
+    } catch (e) { /* neu holen */ }
+    xhr(TILEJSON_URL, 'text', function(err, body) {
+        if (err) return cb(err);
+        try {
+            var j = typeof body === 'string' ? JSON.parse(body) : body;
+            tileUrl = j.tiles[0];
+            localStorage.setItem('mm_tilejson', JSON.stringify({ url: tileUrl, t: Date.now() }));
+            cb(null, tileUrl);
+        } catch (e) { cb(e); }
+    });
+}
+
+function remember(key, data) {
+    tileCache[key] = data;
+    tileOrder.push(key);
+    while (tileOrder.length > TILE_CACHE_MAX) delete tileCache[tileOrder.shift()];
+}
+
+function loadTiles(list, cb) {
+    withTileUrl(function(err, url) {
+        if (err) return cb(err);
+        var open = 0, failed = null;
+        list.forEach(function(t) {
+            var key = t.z + '/' + t.x + '/' + t.y;
+            if (tileCache[key]) { t.data = tileCache[key]; return; }
+            open++;
+            var u = url.replace('{z}', t.z).replace('{x}', t.x).replace('{y}', t.y);
+            xhr(u, 'arraybuffer', function(e, buf) {
+                if (e) {
+                    failed = e;
+                    if (/HTTP 404/.test(e.message)) {          // Version veraltet
+                        tileUrl = null;
+                        localStorage.removeItem('mm_tilejson');
+                    }
+                } else {
+                    try {
+                        t.data = mvt.decode(new Uint8Array(buf), map.LAYERS);
+                        remember(key, t.data);
+                    } catch (ex) { failed = ex; }
+                }
+                if (--open === 0) cb(null, failed);
+            });
+        });
+        if (open === 0) cb(null, null);
+    });
+}
+
+// ---- An die Uhr senden ------------------------------------------------------
+function sendBuffer(buf, done) {
+    var off = 0;
+    function next() {
+        if (off >= buf.length) return done(true);
+        var end = Math.min(buf.length, off + CHUNK_BYTES);
+        var msg = { MAP_TOTAL: buf.length, MAP_OFFSET: off, MAP_DATA: Array.prototype.slice.call(buf.subarray(off, end)) };
+        Pebble.sendAppMessage(msg, function() { off = end; next(); },
+            function() { console.log('map: chunk ' + off + ' refused'); done(false); });
+    }
+    next();
+}
+
+// ---- Hauptablauf ------------------------------------------------------------
+function update() {
+    // Haengt ein Lauf (Standort- oder Sende-Callback kam nie), nach
+    // BUSY_TIMEOUT_MS trotzdem neu anfangen
+    if (busy && Date.now() - busySince < BUSY_TIMEOUT_MS) { pending = true; return; }
+    busy = true;
+    busySince = Date.now();
+    pending = false;
+    navigator.geolocation.getCurrentPosition(function(p) {
+        build({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy || 50 }, false);
+    }, function(err) {
+        if (isEmulator()) return build(DEMO_POS, true);
+        console.log('location unavailable: ' + (err && err.message ? err.message : 'no reason given'));
+        finish();
+    }, GEO_OPTIONS);
+}
+
+function isEmulator() {
+    try { return /^qemu/.test(Pebble.getActiveWatchInfo().model); } catch (e) { return false; }
+}
+
+function build(pos, demo) {
+    var s = settings(), size = screenSize(), W = size[0], H = size[1];
+    var rec = recordFix(pos);
+    var track = demo ? DEMO_TRACK : rec.pts;
+    var heading = rec.heading;
+    if (demo) heading = bearing(DEMO_TRACK[DEMO_TRACK.length - 2], DEMO_TRACK[DEMO_TRACK.length - 1]);
+
+    var view = map.computeView(W, H, pos, s.scaleM, s.showTrack ? track : null);
+    var tiles = map.tilesFor(view);
+    var t0 = Date.now();
+    loadTiles(tiles, function(err, partial) {
+        if (err) { console.log('map: tiles unavailable: ' + err.message); return finish(); }
+        if (partial) console.log('map: some tiles missing: ' + partial.message);
+
+        var trackPts = null;
+        if (s.showTrack && track.length) {
+            trackPts = [];
+            track.forEach(function(q) {
+                var sp = map.screenOf(view, q[0], q[1]);
+                trackPts.push(sp[0], sp[1]);
+            });
+            var cur = map.screenOf(view, pos.lat, pos.lon);
+            trackPts.push(cur[0], cur[1]);
+        }
+        var fit = map.fitBudget(map.buildFeatures(view, tiles, trackPts, pos.lat));
+        var m = map.screenOf(view, pos.lat, pos.lon);
+        var buf = map.encode({
+            flags: s.showTrack ? map.FLAG_TRACK : 0,
+            mx: Math.round(m[0]), my: Math.round(m[1]),
+            heading: heading,
+            accPx: Math.round(map.metersToWorld(pos.acc, pos.lat) * view.k),
+            trackM: trackLength(track, pos)
+        }, fit.feats);
+        console.log('map: z' + tiles[0].z + ' ' + tiles.length + ' tiles, ' + fit.feats.length +
+                    ' features, ' + buf.length + ' bytes, ' + (Date.now() - t0) + ' ms' +
+                    (fit.dropped.length ? ', dropped classes ' + fit.dropped.join(',') : ''));
+        sendBuffer(buf, function(ok) { finish(); });
+    });
+}
+
+// Laenge des Tracks in Metern, bis zur aktuellen Position
+function trackLength(track, pos) {
+    var m = 0;
+    for (var i = 1; i < track.length; i++) m += distM(track[i - 1], track[i]);
+    if (track.length) m += distM(track[track.length - 1], [pos.lat, pos.lon]);
+    return Math.round(m);
+}
+
+// Schalter "Start a new track": Track loeschen und den Schalter in Clays
+// gespeicherten Werten zuruecknehmen, damit er nicht beim naechsten Oeffnen
+// der Einstellungen noch an ist und erneut loescht
+function handleTrackReset() {
+    var s;
+    try { s = JSON.parse(localStorage.getItem('clay-settings')) || {}; } catch (e) { return; }
+    if (s.RESET_TRACK !== true && s.RESET_TRACK !== 1 && s.RESET_TRACK !== 'true') return;
+    localStorage.removeItem(TRACK_KEY);
+    s.RESET_TRACK = false;
+    localStorage.setItem('clay-settings', JSON.stringify(s));
+    console.log('track: reset');
+}
+
+function finish() {
+    busy = false;
+    if (pending) setTimeout(update, 0);
+}
+
+Pebble.addEventListener('ready', function() {
+    update();
+});
+
+Pebble.addEventListener('appmessage', function(e) {
+    var p = e.payload || {};
+    if (p.REQ_W && p.REQ_H) { screenW = p.REQ_W; screenH = p.REQ_H; }
+    if (p.REQUEST !== undefined) update();
+});
+
+// Feuert nach Clays Handler; Ausschnitt oder Track koennen sich geaendert haben
+Pebble.addEventListener('webviewclosed', function(e) {
+    if (e && e.response && e.response !== 'CANCELLED') {
+        handleTrackReset();
+        setTimeout(update, SEND_DELAY_MS);
+    }
+});

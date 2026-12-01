@@ -1,0 +1,68 @@
+# Moving Map
+
+*A live street map of where you are, with the time on top.*
+
+<img src="screenshots/shot_emery_city.png" alt="Emery"> <img src="screenshots/shot_gabbro_track.png" alt="Gabbro with track">
+
+A Pebble watchface (v0.1.0) for Pebble Time 2 (emery) and Pebble Round 2 (gabbro).
+The phone looks up your position, fetches OpenStreetMap vector tiles from
+[OpenFreeMap](https://openfreemap.org) and sends the watch a ready-to-draw
+map: roads, paths, parks, forests, rivers and lakes, an arrow for your
+position and heading, today's steps at the top and the time at the bottom.
+
+## Settings
+
+- **Update position every**: 1, 5 or 15 minutes (default 5).
+- **Map width**: 200 m to 50 km across the screen (default 1 km). Ignored while the track is shown.
+- **Show today's track**: draws the route since midnight, fits the map to it and shows its length next to the steps. Kilometres or miles follow the watch's unit setting.
+- **Start a new track**: clears today's track on save and switches itself off again.
+
+## How it works
+
+| Part | Job |
+|---|---|
+| `src/pkjs/index.js` | Location, track since midnight (phone `localStorage`), tile download and cache, sending to the watch in 4000-byte chunks |
+| `src/pkjs/mvt.js` | Small Mapbox Vector Tile decoder, reads only the layers the map needs |
+| `src/pkjs/map.js` | Web Mercator projection, view and tile zoom, clipping, Douglas-Peucker simplification, scale-dependent filters, binary encoding |
+| `src/c/movingmap.c` | Draws the buffer (filled areas, cased roads, track, arrow) and the halo text |
+
+The buffer format is documented at the top of `map.js`: a 12-byte header
+(marker position, heading, accuracy, track length) followed by features as
+a first point plus 8-bit deltas. The watch keeps at most 24 000 bytes, and
+the phone drops paths, minor roads and so on when a dense city does not fit.
+
+Tile zoom follows the map width (z14 down to about z9). Tiles are cached in
+memory on the phone, so walking within the same area costs no data. A dense
+city tile at z14 is up to about 240 KB.
+
+## Building
+
+Requires the [Pebble SDK](https://developer.repebble.com/sdk/).
+
+```bash
+pebble build
+pebble emu-set-location 53.5948 10.0210 --emulator gabbro   # optional
+pebble install --emulator gabbro
+```
+
+If location fails in the emulator, the phone code falls back to a demo
+position with a short track in Hamburg's Stadtpark, which the store
+screenshots use.
+
+## Release notes
+
+### 0.1.0
+
+First test version: moving street map, position arrow, steps, today's track with length and reset.
+
+## Status
+
+- Prototype; it works in the emulator for both platforms. **Not yet tested on a real phone and watch.**
+- Open question: does the new Pebble app deliver `navigator.geolocation` in the background, especially on iOS and at the 1-minute interval? Also, does `responseType: 'arraybuffer'` work there? Both are needed.
+- The imperial units path (ft/mi) compiles but has not been seen on screen, because the emulator has no unit setting.
+- Not yet: street names, dashed trails, holes in forests (only lakes get their islands), a staleness hint when the map is old, offline cache across restarts of the phone app.
+- Dense cities at 5 to 20 km still hit the byte budget; the phone then drops green areas and waterways (see the `map:` log line).
+
+## License
+
+MIT, see [LICENSE](LICENSE). Map data (c) OpenStreetMap contributors (ODbL), tiles by OpenFreeMap.

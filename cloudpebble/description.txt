@@ -1,0 +1,49 @@
+Moving Map - Rebble App Store listing
+
+Wird bei jeder Veroeffentlichung mit aktualisiert. Englisch, reiner Text,
+jeder Absatz und jeder Listenpunkt auf EINER Zeile (der Store uebernimmt
+Umbrueche woertlich). Pruefen mit .\pb.ps1 finish movingmap
+
+-------------------------------------------------------------------------
+
+TITLE
+
+Moving Map
+
+
+TAGLINE
+
+A live street map of where you are, with the time on top.
+
+
+DESCRIPTION
+
+Moving Map turns your watch into a small outdoor map. Your phone looks up where you are, fetches OpenStreetMap data and sends the watch a clean, hand-drawn style map: roads, paths, parks, forests, rivers and lakes, with an arrow that shows your position and the way you are heading. The time and date sit at the bottom, today's steps at the top.
+
+Turn on the track and the map shows where you have walked since midnight, zooms out to fit the whole route and tells you how far you have gone. You can start a new track at any time from the settings.
+
+The map is drawn on the watch from vector data, so lines stay crisp on Pebble Time 2 and Pebble Round 2. Map data is only downloaded when you move into a new area.
+
+Requires the Pebble app on your phone with location access. Map data (c) OpenStreetMap contributors, tiles by OpenFreeMap.
+
+
+SETTINGS
+
+- Update position every - 1, 5 or 15 minutes (default 5). Shorter intervals use more phone battery.
+- Map width - how much ground the screen covers, from 200 m to 50 km (default 1 km). Ignored while the track is shown.
+- Show today's track - draws your route since midnight, fits the map to it and shows its length next to the steps, in kilometres or miles as set on your watch.
+- Start a new track - clears today's track when you save.
+
+12 or 24 hour format follows the watch setting.
+
+
+CATEGORY
+
+Watchfaces
+
+
+RELEASE NOTES
+
+0.1.0
+
+First test version: moving street map, position arrow, steps, today's track with length and reset.

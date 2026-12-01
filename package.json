@@ -1,0 +1,58 @@
+{
+    "author": "Axel Kark",
+    "dependencies": {
+        "@rebble/clay": "1.0.8"
+    },
+    "keywords": [
+        "pebble-app",
+        "watchface",
+        "movingmap"
+    ],
+    "name": "movingmap",
+    "pebble": {
+        "capabilities": [
+            "configurable",
+            "health",
+            "location"
+        ],
+        "displayName": "Moving Map",
+        "enableMultiJS": true,
+        "messageKeys": [
+            "INTERVAL",
+            "MAP_SCALE",
+            "SHOW_TRACK",
+            "RESET_TRACK",
+            "REQUEST",
+            "REQ_W",
+            "REQ_H",
+            "MAP_TOTAL",
+            "MAP_OFFSET",
+            "MAP_DATA"
+        ],
+        "projectType": "native",
+        "resources": {
+            "media": []
+        },
+        "sdkVersion": "3",
+        "targetPlatforms": [
+            "emery",
+            "gabbro"
+        ],
+        "usesPermissions": [
+            "Location",
+            {
+                "name": "Internet",
+                "parameters": {
+                    "domains": [
+                        "tiles.openfreemap.org"
+                    ]
+                }
+            }
+        ],
+        "uuid": "6c5a6e26-d050-49e0-8dfc-f57f25407e34",
+        "watchapp": {
+            "watchface": true
+        }
+    },
+    "version": "0.1.0"
+}
