@@ -57,8 +57,8 @@ First test version: moving street map, position arrow, steps, today's track with
 
 ## Status
 
-- Prototype; it works in the emulator for both platforms. **Not yet tested on a real phone and watch.**
-- Open question: does the new Pebble app deliver `navigator.geolocation` in the background, especially on iOS and at the 1-minute interval? Also, does `responseType: 'arraybuffer'` work there? Both are needed.
+- Prototype; it works in the emulator for both platforms. On a real phone and watch (01.12.2026), the first map loads and draws, so location and binary tile download (`responseType: 'arraybuffer'`) work in the new Pebble app.
+- Open question: does the new Pebble app deliver `navigator.geolocation` in the background, especially on iOS and at the 1-minute interval?
 - The imperial units path (ft/mi) compiles but has not been seen on screen, because the emulator has no unit setting.
 - Not yet: street names, dashed trails, holes in forests (only lakes get their islands), a staleness hint when the map is old, offline cache across restarts of the phone app.
 - Dense cities at 5 to 20 km still hit the byte budget; the phone then drops green areas and waterways (see the `map:` log line).
