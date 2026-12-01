@@ -4,7 +4,7 @@
 
 <img src="screenshots/shot_emery_city.png" alt="Emery"> <img src="screenshots/shot_gabbro_track.png" alt="Gabbro with track">
 
-A Pebble watchface (v0.1.0) for Pebble Time 2 (emery) and Pebble Round 2 (gabbro).
+A Pebble watchface (v0.2.0) for Pebble Time 2 (emery) and Pebble Round 2 (gabbro).
 The phone looks up your position, fetches OpenStreetMap vector tiles from
 [OpenFreeMap](https://openfreemap.org) and sends the watch a ready-to-draw
 map: roads, paths, parks, forests, rivers and lakes, an arrow for your
@@ -51,6 +51,10 @@ screenshots use.
 
 ## Release notes
 
+### 0.2.0
+
+Stronger map colours that stay visible with the backlight. The track now skips inaccurate, outdated and implausible positions instead of drawing jumps. Poor location accuracy is shown next to the date.
+
 ### 0.1.0
 
 First test version: moving street map, position arrow, steps, today's track with length and reset.
@@ -58,8 +62,12 @@ First test version: moving street map, position arrow, steps, today's track with
 ## Status
 
 - Prototype; it works in the emulator for both platforms. On a real phone and watch (01.12.2026), the first map loads and draws, so location and binary tile download (`responseType: 'arraybuffer'`) work in the new Pebble app.
-- Open question: does the new Pebble app deliver `navigator.geolocation` in the background, especially on iOS and at the 1-minute interval?
-- The imperial units path (ft/mi) compiles but has not been seen on screen, because the emulator has no unit setting.
+- First walk with 0.1.0 (5-minute interval): the map followed along in the background, but the track had a jump caused by one bad position, and pastel colours vanished under the backlight. 0.2.0 addresses both:
+  - Track points need an accuracy of 40 m or better and must be at most 90 s old. Jumps faster than about 250 km/h are ignored. A single outlier that goes out and straight back is removed afterwards if it was inaccurate (worse than 20 m) or would need more than about 43 km/h.
+  - If the accuracy is worse than 25 m, it is shown next to the date (for example "Tue 01 ±45 m").
+- At 5 minutes the track is coarse (straight lines between fixes). An option to record the track continuously on the phone (`watchPosition`), independent of the map interval, is the next candidate; it costs phone battery.
+- Open question: is the 1-minute interval reliable in the background, especially on iOS?
+- The emulator defaults to imperial units, so the store screenshots show miles.
 - Not yet: street names, dashed trails, holes in forests (only lakes get their islands), a staleness hint when the map is old, offline cache across restarts of the phone app.
 - Dense cities at 5 to 20 km still hit the byte budget; the phone then drops green areas and waterways (see the `map:` log line).
 

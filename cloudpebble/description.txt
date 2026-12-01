@@ -44,6 +44,10 @@ Watchfaces
 
 RELEASE NOTES
 
+0.2.0
+
+Stronger map colours that stay visible with the backlight. The track now skips inaccurate, outdated and implausible positions instead of drawing jumps. Poor location accuracy is shown next to the date.
+
 0.1.0
 
 First test version: moving street map, position arrow, steps, today's track with length and reset.

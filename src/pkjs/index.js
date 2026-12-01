@@ -21,7 +21,13 @@ var CHUNK_BYTES = 4000;                       // Uhr-Inbox ist 4200
 var SEND_DELAY_MS = 1500;                     // nach Clay, damit sich nichts ueberholt
 var TRACK_KEY = 'mm_track';
 var TRACK_MIN_STEP_M = 15;                    // kleinere Bewegungen sind GPS-Rauschen
-var TRACK_MAX_ACC_M = 100;                    // ungenauere Fixe nicht in den Track
+var TRACK_MAX_ACC_M = 40;                     // ungenauere Fixe nicht in den Track
+var FIX_MAX_AGE_MS = 90 * 1000;               // aeltere (zwischengespeicherte) Fixe auch nicht
+var TRACK_MAX_SPEED_MS = 70;                  // ~250 km/h, schneller ist ein Ortungsfehler
+var SPIKE_RATIO = 2.5;                        // Ausreisser: Umweg ueber B 2,5x so lang wie A-C
+var SPIKE_MIN_M = 30;
+var SPIKE_ACC_M = 20;                         // ... und B ungenauer als das
+var SPIKE_SPEED_MS = 12;                      // ... oder Umweg schneller als ~43 km/h
 var TRACK_MAX_POINTS = 1500;
 var HEADING_MAX_AGE_MS = 20 * 60 * 1000;      // Richtung nur aus frischer Bewegung
 var GEO_OPTIONS = { enableHighAccuracy: true, maximumAge: 30000, timeout: 30000 };
@@ -98,24 +104,52 @@ function loadTrack() {
     return t;
 }
 
-// Fix in den Track; liefert die Bewegungsrichtung oder null
+// Taugt der Fix fuer den Track? Grob ungenaue und veraltete Positionen (das
+// Telefon liefert im Hintergrund gern eine zwischengespeicherte) zeichnen
+// sonst Spruenge.
+function trackable(pos, now) {
+    return pos.acc <= TRACK_MAX_ACC_M && now - (pos.ts || now) <= FIX_MAX_AGE_MS;
+}
+
+// Einzelner Ausreisser B zwischen A und C: weit weg und sofort zurueck, dabei
+// entweder selbst ungenau oder nur mit unrealistischem Tempo erreichbar.
+// Echte Abstecher (Sackgasse hin und zurueck) bleiben, weil sie genau und
+// langsam sind.
+function isSpike(a, b, c) {
+    var via = distM(a, b) + distM(b, c);
+    if (via < SPIKE_RATIO * Math.max(distM(a, c), SPIKE_MIN_M)) return false;
+    var speed = via / Math.max(1, (c[2] - a[2]) / 1000);
+    return (b[3] || 0) > SPIKE_ACC_M || speed > SPIKE_SPEED_MS;
+}
+
+// Fix in den Track; liefert Bewegungsrichtung (oder null), Punkte und ob der
+// aktuelle Fix als Trackende taugt
 function recordFix(pos) {
-    var t = loadTrack(), now = Date.now(), cur = [pos.lat, pos.lon, now];
+    var t = loadTrack(), now = Date.now(), cur = [pos.lat, pos.lon, now, Math.round(pos.acc)];
     var last = t.pts.length ? t.pts[t.pts.length - 1] : null;
-    var heading = null;
-    if (pos.acc <= TRACK_MAX_ACC_M && (!last || distM(last, cur) >= Math.max(TRACK_MIN_STEP_M, pos.acc))) {
+    var heading = null, good = trackable(pos, now), changed = false;
+
+    if (good && last && distM(last, cur) / Math.max(1, (now - last[2]) / 1000) > TRACK_MAX_SPEED_MS) {
+        good = false;                                   // Sprung schneller als jedes Verkehrsmittel
+    }
+    if (good && (!last || distM(last, cur) >= Math.max(TRACK_MIN_STEP_M, pos.acc))) {
+        if (t.pts.length >= 2 && isSpike(t.pts[t.pts.length - 2], last, cur)) {
+            t.pts.pop();
+            last = t.pts[t.pts.length - 1];
+        }
         if (last && now - last[2] <= HEADING_MAX_AGE_MS) heading = bearing(last, cur);
         t.pts.push(cur);
         if (t.pts.length > TRACK_MAX_POINTS) {
             t.pts = t.pts.filter(function(p, i) { return i % 2 === 0 || i === t.pts.length - 1; });
         }
-        localStorage.setItem(TRACK_KEY, JSON.stringify(t));
+        changed = true;
     } else if (last && t.pts.length >= 2) {
-        // Stillstand: letzte bekannte Richtung behalten, solange sie frisch ist
+        // Stillstand oder unbrauchbarer Fix: letzte Richtung behalten, solange sie frisch ist
         var prev = t.pts[t.pts.length - 2];
         if (now - last[2] <= HEADING_MAX_AGE_MS) heading = bearing(prev, last);
     }
-    return { heading: heading, pts: t.pts };
+    if (changed) localStorage.setItem(TRACK_KEY, JSON.stringify(t));
+    return { heading: heading, pts: t.pts, good: good };
 }
 
 // ---- Kacheln ---------------------------------------------------------------
@@ -207,7 +241,8 @@ function update() {
     busySince = Date.now();
     pending = false;
     navigator.geolocation.getCurrentPosition(function(p) {
-        build({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy || 50 }, false);
+        build({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy || 50,
+                ts: p.timestamp || Date.now() }, false);
     }, function(err) {
         if (isEmulator()) return build(DEMO_POS, true);
         console.log('location unavailable: ' + (err && err.message ? err.message : 'no reason given'));
@@ -224,6 +259,7 @@ function build(pos, demo) {
     var rec = recordFix(pos);
     var track = demo ? DEMO_TRACK : rec.pts;
     var heading = rec.heading;
+    var endsTrack = demo || rec.good;
     if (demo) heading = bearing(DEMO_TRACK[DEMO_TRACK.length - 2], DEMO_TRACK[DEMO_TRACK.length - 1]);
 
     var view = map.computeView(W, H, pos, s.scaleM, s.showTrack ? track : null);
@@ -240,8 +276,10 @@ function build(pos, demo) {
                 var sp = map.screenOf(view, q[0], q[1]);
                 trackPts.push(sp[0], sp[1]);
             });
-            var cur = map.screenOf(view, pos.lat, pos.lon);
-            trackPts.push(cur[0], cur[1]);
+            if (endsTrack) {                     // unbrauchbaren Fix nicht als Linie anhaengen
+                var cur = map.screenOf(view, pos.lat, pos.lon);
+                trackPts.push(cur[0], cur[1]);
+            }
         }
         var fit = map.fitBudget(map.buildFeatures(view, tiles, trackPts, pos.lat));
         var m = map.screenOf(view, pos.lat, pos.lon);
@@ -250,7 +288,8 @@ function build(pos, demo) {
             mx: Math.round(m[0]), my: Math.round(m[1]),
             heading: heading,
             accPx: Math.round(map.metersToWorld(pos.acc, pos.lat) * view.k),
-            trackM: trackLength(track, pos)
+            accM: Math.round(pos.acc),
+            trackM: trackLength(track, endsTrack ? pos : null)
         }, fit.feats);
         console.log('map: z' + tiles[0].z + ' ' + tiles.length + ' tiles, ' + fit.feats.length +
                     ' features, ' + buf.length + ' bytes, ' + (Date.now() - t0) + ' ms' +
@@ -263,7 +302,7 @@ function build(pos, demo) {
 function trackLength(track, pos) {
     var m = 0;
     for (var i = 1; i < track.length; i++) m += distM(track[i - 1], track[i]);
-    if (track.length) m += distM(track[track.length - 1], [pos.lat, pos.lon]);
+    if (track.length && pos) m += distM(track[track.length - 1], [pos.lat, pos.lon]);
     return Math.round(m);
 }
 

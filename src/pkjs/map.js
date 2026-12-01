@@ -2,15 +2,16 @@
 // Vereinfachen und Verpacken in das Binaerformat, das die Uhr zeichnet.
 //
 // Binaerformat (little endian), muss zu movingmap.c passen:
-//   Kopf 12 Byte: u8 Version, u8 Flags, i16 Markierung x, i16 Markierung y,
+//   Kopf 14 Byte: u8 Version, u8 Flags, i16 Markierung x, i16 Markierung y,
 //                 u16 Richtung in Grad (0xFFFF = keine), u16 Genauigkeit px,
-//                 u16 Tracklaenge in 10 m
+//                 u16 Tracklaenge in 10 m, u16 Genauigkeit in m
 //   Flags:        Bit 0 = Track wird gezeigt (Uhr zeigt dann die Laenge)
 //   je Objekt:    u8 Klasse, u8 0, u16 Punktzahl n, erster Punkt als i16 x,
 //                 i16 y, danach n-1 Punkte als Differenz i8 dx, i8 dy
 // Die Objekte stehen in Zeichenreihenfolge (Klassennummer aufsteigend).
 
-var FORMAT_VERSION = 2;
+var FORMAT_VERSION = 3;
+var HEADER_BYTES = 14;
 var FLAG_TRACK = 1;
 var EARTH_M = 40075016.686;      // Erdumfang am Aequator
 var MAX_TILE_ZOOM = 14;          // OpenFreeMap liefert bis z14, darueber vergroessern
@@ -321,7 +322,7 @@ function featBytes(f) { return 8 + (f.pts.length - 2); }
 // Zeichenreihenfolge herstellen und auf MAX_BYTES kuerzen
 function fitBudget(feats) {
     feats.sort(function(a, b) { return a.cls - b.cls; });
-    var total = 12, perClass = {};
+    var total = HEADER_BYTES, perClass = {};
     feats.forEach(function(f) {
         var b = featBytes(f);
         total += b;
@@ -332,7 +333,7 @@ function fitBudget(feats) {
         var c = DROP_ORDER[i];
         if (perClass[c]) { dropped[c] = true; total -= perClass[c]; }
     }
-    var out = [], used = 12;
+    var out = [], used = HEADER_BYTES;
     feats.forEach(function(f) {
         if (dropped[f.cls]) return;
         var b = featBytes(f);
@@ -344,7 +345,7 @@ function fitBudget(feats) {
 }
 
 function encode(header, feats) {
-    var size = 12;
+    var size = HEADER_BYTES;
     feats.forEach(function(f) { size += featBytes(f); });
     var buf = new Uint8Array(size), dv = new DataView(buf.buffer), o = 0;
     dv.setUint8(o, FORMAT_VERSION); o += 1;
@@ -354,6 +355,7 @@ function encode(header, feats) {
     dv.setUint16(o, header.heading === null ? 0xFFFF : header.heading, true); o += 2;
     dv.setUint16(o, Math.min(0xFFFE, header.accPx), true); o += 2;
     dv.setUint16(o, Math.min(0xFFFF, Math.round((header.trackM || 0) / 10)), true); o += 2;
+    dv.setUint16(o, Math.min(0xFFFF, header.accM || 0), true); o += 2;
     feats.forEach(function(f) {
         var n = f.pts.length / 2;
         dv.setUint8(o, f.cls); dv.setUint8(o + 1, 0); dv.setUint16(o + 2, n, true); o += 4;

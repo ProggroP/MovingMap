@@ -5,13 +5,16 @@
 // zeichnet nur: Flaechen, Linien, Track, Positionspfeil, darueber Uhrzeit
 // unten und Schritte oben. canvas_update ist der einzige Zeichen-Einstiegspunkt.
 //
-// Pufferformat siehe src/pkjs/map.js (Version 2). Kopf: [1] Flags, [2] und [4]
-// Markierung x/y, [6] Richtung, [8] Genauigkeit px, [10] Tracklaenge in 10 m.
+// Pufferformat siehe src/pkjs/map.js (Version 3). Kopf: [1] Flags, [2] und [4]
+// Markierung x/y, [6] Richtung, [8] Genauigkeit px, [10] Tracklaenge in 10 m,
+// [12] Genauigkeit in m.
 
 #include <pebble.h>
 
 // ---- Farben ----------------------------------------------------------------
-#define C_LAND        GColorPastelYellow
+// Voll gesaettigt: Pastelltoene verschwinden auf dem Display, besonders mit
+// Hintergrundbeleuchtung (Test auf der echten Uhr, 01.12.2026).
+#define C_LAND        GColorWhite
 #define C_NO_MAP      GColorLightGray
 #define C_TEXT        GColorBlack
 #define C_HALO        GColorWhite
@@ -30,16 +33,16 @@ typedef struct {
 
 #define CLS_COUNT 11
 static const Style STYLES[CLS_COUNT] = {
-  [1]  = { 1, 0, 0, GColorMintGreenARGB8, 0 },                             // Gruen
-  [2]  = { 1, 0, 0, GColorPictonBlueARGB8, 0 },                            // Wasser
-  [3]  = { 1, 0, 0, GColorPastelYellowARGB8, 0 },                          // Insel
-  [4]  = { 0, 0, 0, GColorPictonBlueARGB8, 2 },                            // Bach, Fluss
+  [1]  = { 1, 0, 0, GColorMalachiteARGB8, 0 },                             // Gruen
+  [2]  = { 1, 0, 0, GColorVividCeruleanARGB8, 0 },                         // Wasser
+  [3]  = { 1, 0, 0, GColorWhiteARGB8, 0 },                                 // Insel
+  [4]  = { 0, 0, 0, GColorBlueMoonARGB8, 2 },                              // Bach, Fluss
   [5]  = { 0, 0, 0, GColorWindsorTanARGB8, 1 },                            // Weg
   [6]  = { 0, 0, 0, GColorDarkGrayARGB8, 1 },                              // Nebenstrasse
-  [7]  = { 0, GColorWindsorTanARGB8, 4, GColorChromeYellowARGB8, 2 },      // Hauptstrasse
-  [8]  = { 0, GColorDarkCandyAppleRedARGB8, 5, GColorOrangeARGB8, 3 },     // Autobahn
+  [7]  = { 0, GColorBlackARGB8, 4, GColorChromeYellowARGB8, 2 },           // Hauptstrasse
+  [8]  = { 0, GColorBlackARGB8, 5, GColorRedARGB8, 3 },                    // Autobahn
   [9]  = { 0, 0, 0, GColorBlackARGB8, 1 },                                 // Bahn
-  [10] = { 0, 0, 0, GColorMagentaARGB8, 3 },                               // Track
+  [10] = { 0, 0, 0, GColorMagentaARGB8, 4 },                               // Track
 };
 
 // ---- Layout ----------------------------------------------------------------
@@ -63,6 +66,7 @@ static const Style STYLES[CLS_COUNT] = {
 #define ARROW_EDGE_W    4
 #define DOT_R           6
 #define ACC_MIN_PX      8      // kleinere Unsicherheit nicht zeichnen
+#define ACC_SHOW_M      25     // ab dieser Ungenauigkeit "±xx m" neben dem Datum
 
 // ---- Einheiten -------------------------------------------------------------
 #define MILE_M          1609   // Meter je Meile, gerundet reicht fuer eine Nachkommastelle
@@ -70,8 +74,8 @@ static const Style STYLES[CLS_COUNT] = {
 
 // ---- Karte und Uebertragung -------------------------------------------------
 #define MAP_MAX         24000  // passt zu MAX_BYTES in map.js
-#define MAP_VERSION     2
-#define HEADER_BYTES    12
+#define MAP_VERSION     3
+#define HEADER_BYTES    14
 #define MAX_PTS         512    // Zwischenspeicher je Objekt, map.js: MAX_POINTS
 #define NO_HEADING      0xFFFF
 #define FLAG_TRACK      1      // Kopf-Flag: Track gezeigt, Laenge anzeigen
@@ -295,11 +299,21 @@ static void canvas_update(Layer *layer, GContext *ctx) {
 
   // Uhrzeit und Datum unten
   static char time_buf[8];
-  static char date_buf[16];
+  static char date_buf[32];
   time_t now = time(NULL);
   struct tm *t = localtime(&now);
   clock_copy_time_string(time_buf, sizeof(time_buf));
   strftime(date_buf, sizeof(date_buf), "%a %d", t);
+  if (s_map) {
+    // Schlechte Ortung in Zahlen, damit man den Ring einordnen kann
+    int acc_m = rd_u16(s_map + 12);
+    if (acc_m >= ACC_SHOW_M) {
+      static char acc_buf[16];
+      format_distance(acc_buf, sizeof(acc_buf), acc_m);
+      size_t n = strlen(date_buf);
+      snprintf(date_buf + n, sizeof(date_buf) - n, " \xc2\xb1%s", acc_buf);
+    }
+  }
   draw_halo_text(ctx, time_buf, s_time_font, GRect(0, TIME_Y, b.size.w, TIME_H));
   draw_halo_text(ctx, date_buf, s_date_font, GRect(0, TIME_Y + TIME_H, b.size.w, DATE_H));
 }
