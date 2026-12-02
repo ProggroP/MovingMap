@@ -10,6 +10,8 @@ The phone looks up your position, fetches OpenStreetMap vector tiles from
 map: roads, paths, parks, forests, rivers and lakes, an arrow for your
 position and heading, today's steps at the top and the time at the bottom.
 
+Get it from the [Repebble App Store](https://apps.rePebble.com/fe03764e69654fa7a0c45d81).
+
 ## Settings
 
 - **Update position every**: 5, 15 or 30 seconds, or 1, 5 or 15 minutes (default 5 minutes). Shorter intervals give a closer track but use more battery; the second intervals are meant for walks, runs and rides.
@@ -65,6 +67,7 @@ First test version: moving street map, position arrow, steps, today's track with
 
 ## Status
 
+- Published as 0.3.0 (work in progress) on 02.12.2026: https://apps.rePebble.com/fe03764e69654fa7a0c45d81
 - Prototype; it works in the emulator for both platforms. On a real phone and watch (01.12.2026), the first map loads and draws, so location and binary tile download (`responseType: 'arraybuffer'`) work in the new Pebble app.
 - First walk with 0.1.0 (5-minute interval): the map followed along in the background, but the track had a jump caused by one bad position, and pastel colours vanished under the backlight. 0.2.0 addresses both:
   - Track points need an accuracy of 40 m or better and must be at most 90 s old. Jumps faster than about 250 km/h are ignored. A single outlier that goes out and straight back is removed afterwards if it was inaccurate (worse than 20 m) or would need more than about 43 km/h.
