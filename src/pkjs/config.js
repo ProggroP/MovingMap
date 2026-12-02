@@ -62,7 +62,7 @@ module.exports = [
   },
   {
     "type": "text",
-    "defaultValue": "Your phone's location is used only to fetch map tiles. Map data &copy; OpenStreetMap contributors, tiles by OpenFreeMap."
+    "defaultValue": "Your phone's location is used only to fetch map tiles. Map: OpenFreeMap &copy; OpenMapTiles Data from OpenStreetMap."
   },
   {
     "type": "submit",

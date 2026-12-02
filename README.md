@@ -79,4 +79,4 @@ First test version: moving street map, position arrow, steps, today's track with
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Map data (c) OpenStreetMap contributors (ODbL), tiles by OpenFreeMap.
+MIT, see [LICENSE](LICENSE). Map: OpenFreeMap © OpenMapTiles Data from OpenStreetMap (ODbL). This exact wording is what OpenFreeMap's terms require for non-MapLibre clients.
