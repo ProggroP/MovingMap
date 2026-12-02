@@ -18,7 +18,6 @@
         "displayName": "Moving Map",
         "enableMultiJS": true,
         "messageKeys": [
-            "INTERVAL",
             "MAP_SCALE",
             "SHOW_TRACK",
             "RESET_TRACK",
@@ -27,7 +26,8 @@
             "REQ_H",
             "MAP_TOTAL",
             "MAP_OFFSET",
-            "MAP_DATA"
+            "MAP_DATA",
+            "UPDATE_SECS"
         ],
         "projectType": "native",
         "resources": {
@@ -54,5 +54,5 @@
             "watchface": true
         }
     },
-    "version": "0.2.0"
+    "version": "0.3.0"
 }

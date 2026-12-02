@@ -87,11 +87,17 @@ static const Style STYLES[CLS_COUNT] = {
 // Byte-Dump; neue Felder NUR am Ende anhaengen.
 #define SETTINGS_KEY      1
 #define SETTINGS_VERSION  1
-#define INTERVAL_DEFAULT  5
+#define INTERVAL_DEFAULT  5     // alt, nur noch fuer die Umstellung gelesen
+#define UPDATE_S_DEFAULT  300
+
+// Erlaubte Abfrageintervalle in Sekunden (wie die Clay-Auswahl). Unter einer
+// Minute taktet ein AppTimer, sonst der Minutentick.
+static const uint16_t UPDATE_S_ALLOWED[] = { 5, 15, 30, 60, 300, 900 };
 
 typedef struct {
   uint8_t version;
-  uint8_t interval;    // Minuten zwischen zwei Standortabfragen
+  uint8_t interval;    // bis 0.2.0: Minuten; nur noch zur Umstellung gelesen
+  uint16_t update_s;   // seit 0.3.0: Sekunden zwischen zwei Standortabfragen
 } Settings;
 
 static Window *s_window;
@@ -105,21 +111,32 @@ static uint8_t *s_rx;           // Puffer im Empfang
 static uint16_t s_rx_total, s_rx_next;
 static GPoint s_pts[MAX_PTS];
 static AppTimer *s_retry;
+static AppTimer *s_poll;        // Takt fuer Intervalle unter einer Minute
 
 // ---- Einstellungen ---------------------------------------------------------
 static void settings_defaults(void) {
   s_settings.version = SETTINGS_VERSION;
   s_settings.interval = INTERVAL_DEFAULT;
+  s_settings.update_s = UPDATE_S_DEFAULT;
+}
+
+static bool update_s_valid(uint16_t v) {
+  for (unsigned i = 0; i < ARRAY_LENGTH(UPDATE_S_ALLOWED); i++) {
+    if (UPDATE_S_ALLOWED[i] == v) return true;
+  }
+  return false;
 }
 
 static void settings_load(void) {
   settings_defaults();
   if (persist_exists(SETTINGS_KEY)) {
-    persist_read_data(SETTINGS_KEY, &s_settings, sizeof(s_settings));
+    int n = persist_read_data(SETTINGS_KEY, &s_settings, sizeof(s_settings));
+    // Speicherstand von 0.1/0.2 kennt nur Minuten: uebernehmen
+    if (n >= 0 && n < (int)sizeof(s_settings)) {
+      s_settings.update_s = s_settings.interval * 60;
+    }
   }
-  if (s_settings.interval != 1 && s_settings.interval != 5 && s_settings.interval != 15) {
-    s_settings.interval = INTERVAL_DEFAULT;
-  }
+  if (!update_s_valid(s_settings.update_s)) s_settings.update_s = UPDATE_S_DEFAULT;
 }
 
 static void settings_save(void) {
@@ -320,6 +337,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
 
 // ---- Kommunikation ---------------------------------------------------------
 static void request_map(void);
+static void schedule_poll(void);
 
 static void retry_fired(void *data) {
   s_retry = NULL;
@@ -395,17 +413,37 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     return;
   }
 
-  Tuple *t = dict_find(iter, MESSAGE_KEY_INTERVAL);
+  Tuple *t = dict_find(iter, MESSAGE_KEY_UPDATE_SECS);
   if (t) {
-    s_settings.interval = tuple_int(t);
+    s_settings.update_s = tuple_int(t);
     settings_save();
     settings_load();
+    schedule_poll();
   }
 }
 
 // ---- Ablauf ----------------------------------------------------------------
+static void poll_fired(void *data) {
+  s_poll = NULL;
+  request_map();
+  schedule_poll();
+}
+
+// Kurze Intervalle per Timer; ab einer Minute uebernimmt tick_handler
+static void schedule_poll(void) {
+  if (s_poll) {
+    app_timer_cancel(s_poll);
+    s_poll = NULL;
+  }
+  if (s_settings.update_s < 60) {
+    s_poll = app_timer_register(s_settings.update_s * 1000, poll_fired, NULL);
+  }
+}
+
 static void tick_handler(struct tm *tick_time, TimeUnits changed) {
-  if (tick_time->tm_min % s_settings.interval == 0) request_map();
+  if (s_settings.update_s >= 60 && tick_time->tm_min % (s_settings.update_s / 60) == 0) {
+    request_map();
+  }
   layer_mark_dirty(s_canvas);
 }
 
@@ -434,6 +472,7 @@ static void init(void) {
   window_stack_push(s_window, true);
 
   tick_timer_service_subscribe(MINUTE_UNIT, tick_handler);
+  schedule_poll();
 
   // Das Telefon schickt beim Start ('ready') von selbst eine Karte.
   app_message_register_inbox_received(inbox_received);

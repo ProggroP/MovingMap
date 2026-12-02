@@ -14,13 +14,17 @@ module.exports = [
       },
       {
         "type": "select",
-        "messageKey": "INTERVAL",
-        "defaultValue": "5",
+        "messageKey": "UPDATE_SECS",
+        "defaultValue": "300",
         "label": "Update position every",
+        "description": "Shorter intervals make the map and track follow you more closely, but use more battery on your phone and watch. 5 to 30 seconds are meant for walks, runs and rides, not all-day use.",
         "options": [
-          { "label": "minute", "value": "1" },
-          { "label": "5 minutes", "value": "5" },
-          { "label": "15 minutes", "value": "15" }
+          { "label": "5 seconds (most battery)", "value": "5" },
+          { "label": "15 seconds", "value": "15" },
+          { "label": "30 seconds", "value": "30" },
+          { "label": "1 minute", "value": "60" },
+          { "label": "5 minutes", "value": "300" },
+          { "label": "15 minutes (least battery)", "value": "900" }
         ]
       },
       {

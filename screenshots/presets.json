@@ -1,7 +1,7 @@
 {
   "presets": [
-    { "name": "city",  "settings": { "INTERVAL": "5", "MAP_SCALE": "1000",  "SHOW_TRACK": false, "RESET_TRACK": false } },
-    { "name": "track", "settings": { "INTERVAL": "5", "MAP_SCALE": "1000",  "SHOW_TRACK": true, "RESET_TRACK": false } },
-    { "name": "wide",  "settings": { "INTERVAL": "5", "MAP_SCALE": "20000", "SHOW_TRACK": false, "RESET_TRACK": false } }
+    { "name": "city",  "settings": { "UPDATE_SECS": "300", "MAP_SCALE": "1000",  "SHOW_TRACK": false, "RESET_TRACK": false } },
+    { "name": "track", "settings": { "UPDATE_SECS": "300", "MAP_SCALE": "1000",  "SHOW_TRACK": true, "RESET_TRACK": false } },
+    { "name": "wide",  "settings": { "UPDATE_SECS": "300", "MAP_SCALE": "20000", "SHOW_TRACK": false, "RESET_TRACK": false } }
   ]
 }

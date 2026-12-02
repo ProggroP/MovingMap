@@ -30,15 +30,25 @@ var SPIKE_ACC_M = 20;                         // ... und B ungenauer als das
 var SPIKE_SPEED_MS = 12;                      // ... oder Umweg schneller als ~43 km/h
 var TRACK_MAX_POINTS = 1500;
 var HEADING_MAX_AGE_MS = 20 * 60 * 1000;      // Richtung nur aus frischer Bewegung
-var GEO_OPTIONS = { enableHighAccuracy: true, maximumAge: 30000, timeout: 30000 };
+var GEO_TIMEOUT_MS = 30000;
+var GEO_MAX_AGE_MS = 30000;                   // hoechstens; bei kurzen Intervallen die Haelfte davon
+var UPDATE_S_DEFAULT = 300;
+// Karte nur neu schicken, wenn sich sichtbar etwas geaendert hat. Bei 5 s
+// Takt waeren das sonst alle paar Sekunden rund 8 KB ueber Bluetooth.
+var RESEND_SHIFT_PX = 3;                      // Karte um so viele Pixel verschoben
+var RESEND_HEADING_DEG = 15;
+var RESEND_ACC_PX = 3;
+var RESEND_MAX_AGE_MS = 5 * 60 * 1000;        // sonst spaetestens nach dieser Zeit
 
 var SCREEN = { emery: [200, 228], gabbro: [260, 260], chalk: [180, 180] };
 var DEFAULT_SCREEN = [144, 168];
 
-// Nur im Emulator: Scheitert die Ortung dort (ohne `pebble emu-set-location`
-// raet er ueber die IP-Adresse), eine feste Demo-Position im Hamburger
-// Stadtpark samt kurzem Track nehmen, damit Tests und Store-Screenshots eine
-// sinnvolle Karte zeigen. Auf einem echten Telefon greift das nie.
+// Nur im Emulator: Ohne `pebble emu-set-location` raet er den Ort ueber die
+// IP-Adresse (Genauigkeit dann 1000 m) oder scheitert. In beiden Faellen eine
+// feste Demo-Position im Hamburger Stadtpark samt kurzem Track nehmen, damit
+// Tests und Store-Screenshots eine sinnvolle Karte zeigen. Auf einem echten
+// Telefon greift das nie.
+var EMU_IP_GUESS_M = 1000;
 var DEMO_POS = { lat: 53.5948, lon: 10.0210, acc: 8 };
 var DEMO_TRACK = [
     [53.5935, 10.0080], [53.5945, 10.0115], [53.5955, 10.0150], [53.5962, 10.0190],
@@ -53,6 +63,7 @@ var tileUrl = null;
 var tileCache = {};      // "z/x/y" -> decodierte Kachel
 var tileOrder = [];      // fuer das Verdraengen der aeltesten
 var busy = false, pending = false, busySince = 0;
+var lastSent = null;     // Merkmale der zuletzt geschickten Karte
 var BUSY_TIMEOUT_MS = 90000;
 
 // ---- Einstellungen ---------------------------------------------------------
@@ -60,8 +71,11 @@ function settings() {
     var s = {};
     try { s = JSON.parse(localStorage.getItem('clay-settings')) || {}; } catch (e) { s = {}; }
     var scale = parseInt(s.MAP_SCALE, 10);
+    var upd = parseInt(s.UPDATE_SECS, 10);
+    if (!(upd > 0)) upd = parseInt(s.INTERVAL, 10) * 60;     // Einstellung aus 0.1/0.2 (Minuten)
     return {
         scaleM: scale > 0 ? scale : 1000,
+        updateS: upd > 0 ? upd : UPDATE_S_DEFAULT,
         showTrack: s.SHOW_TRACK === true || s.SHOW_TRACK === 1 || s.SHOW_TRACK === 'true'
     };
 }
@@ -241,13 +255,18 @@ function update() {
     busySince = Date.now();
     pending = false;
     navigator.geolocation.getCurrentPosition(function(p) {
+        if (isEmulator() && p.coords.accuracy >= EMU_IP_GUESS_M) return build(DEMO_POS, true);
         build({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy || 50,
                 ts: p.timestamp || Date.now() }, false);
     }, function(err) {
         if (isEmulator()) return build(DEMO_POS, true);
         console.log('location unavailable: ' + (err && err.message ? err.message : 'no reason given'));
         finish();
-    }, GEO_OPTIONS);
+    }, {
+        enableHighAccuracy: true,
+        maximumAge: Math.min(GEO_MAX_AGE_MS, settings().updateS * 500),
+        timeout: GEO_TIMEOUT_MS
+    });
 }
 
 function isEmulator() {
@@ -263,6 +282,12 @@ function build(pos, demo) {
     if (demo) heading = bearing(DEMO_TRACK[DEMO_TRACK.length - 2], DEMO_TRACK[DEMO_TRACK.length - 1]);
 
     var view = map.computeView(W, H, pos, s.scaleM, s.showTrack ? track : null);
+    var sig = {
+        key: [W, H, s.scaleM, s.showTrack, track.length].join('/'),
+        world: map.toWorld(pos.lat, pos.lon), k: view.k, heading: heading,
+        accPx: map.metersToWorld(pos.acc, pos.lat) * view.k, t: Date.now()
+    };
+    if (unchanged(lastSent, sig)) { console.log('map: unchanged, not sent'); return finish(); }
     var tiles = map.tilesFor(view);
     var t0 = Date.now();
     loadTiles(tiles, function(err, partial) {
@@ -294,8 +319,24 @@ function build(pos, demo) {
         console.log('map: z' + tiles[0].z + ' ' + tiles.length + ' tiles, ' + fit.feats.length +
                     ' features, ' + buf.length + ' bytes, ' + (Date.now() - t0) + ' ms' +
                     (fit.dropped.length ? ', dropped classes ' + fit.dropped.join(',') : ''));
-        sendBuffer(buf, function(ok) { finish(); });
+        sendBuffer(buf, function(ok) {
+            lastSent = ok ? sig : null;
+            finish();
+        });
     });
+}
+
+// Wuerde die neue Karte genauso aussehen wie die zuletzt geschickte?
+function unchanged(a, b) {
+    if (!a || a.key !== b.key || b.t - a.t > RESEND_MAX_AGE_MS) return false;
+    var shift = Math.sqrt(Math.pow(b.world[0] - a.world[0], 2) + Math.pow(b.world[1] - a.world[1], 2)) * b.k;
+    if (shift >= RESEND_SHIFT_PX || Math.abs(b.accPx - a.accPx) >= RESEND_ACC_PX) return false;
+    if ((a.heading === null) !== (b.heading === null)) return false;
+    if (a.heading !== null) {
+        var d = Math.abs(a.heading - b.heading) % 360;
+        if (Math.min(d, 360 - d) >= RESEND_HEADING_DEG) return false;
+    }
+    return true;
 }
 
 // Laenge des Tracks in Metern, bis zur aktuellen Position
@@ -324,7 +365,21 @@ function finish() {
     if (pending) setTimeout(update, 0);
 }
 
+// Bis 0.2.0 hiess die Einstellung INTERVAL und zaehlte Minuten. Einmal
+// umschreiben, damit Clays Seite den bisherigen Wert anzeigt.
+function migrateSettings() {
+    var s;
+    try { s = JSON.parse(localStorage.getItem('clay-settings')); } catch (e) { return; }
+    if (!s || s.UPDATE_SECS !== undefined || s.INTERVAL === undefined) return;
+    var min = parseInt(s.INTERVAL, 10);
+    s.UPDATE_SECS = String(min > 0 ? min * 60 : UPDATE_S_DEFAULT);
+    delete s.INTERVAL;
+    localStorage.setItem('clay-settings', JSON.stringify(s));
+}
+
 Pebble.addEventListener('ready', function() {
+    migrateSettings();
+    lastSent = null;
     update();
 });
 
@@ -338,6 +393,7 @@ Pebble.addEventListener('appmessage', function(e) {
 Pebble.addEventListener('webviewclosed', function(e) {
     if (e && e.response && e.response !== 'CANCELLED') {
         handleTrackReset();
+        lastSent = null;                     // neue Einstellungen: Karte auf jeden Fall schicken
         setTimeout(update, SEND_DELAY_MS);
     }
 });

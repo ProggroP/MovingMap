@@ -369,6 +369,7 @@ function encode(header, feats) {
 
 module.exports = {
     LAYERS: LAYERS,
+    toWorld: toWorld,
     FLAG_TRACK: FLAG_TRACK,
     computeView: computeView,
     screenOf: screenOf,
